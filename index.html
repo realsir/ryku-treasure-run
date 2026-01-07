@@ -39,13 +39,13 @@
     }
 
     .frame{
-      width: min(980px, 100%);
+      width: min(1280px, 100%);
       display:grid;
       grid-template-columns: 1fr 320px;
       gap: 14px;
       align-items:start;
     }
-    @media (max-width: 980px){
+    @media (max-width: 1100px){
       .frame{ grid-template-columns: 1fr; }
     }
 
@@ -119,6 +119,7 @@
 
     canvas{
       width:100%;
+      aspect-ratio: 16 / 9;
       height:auto;
       display:block;
       border-radius: 14px;
@@ -184,12 +185,6 @@
     button.primary{
       border-color: rgba(246,183,60,.45);
       background: linear-gradient(135deg, rgba(246,183,60,.28), rgba(124,77,255,.18));
-    }
-
-    .toast{
-      font-size: 12px;
-      color: var(--muted);
-      margin-top: 10px;
     }
 
     .overlay{
@@ -260,7 +255,7 @@
       </div>
 
       <div class="gameWrap">
-        <canvas id="c" width="900" height="540" aria-label="Treasure Run canvas"></canvas>
+        <canvas id="c" width="1280" height="720" aria-label="Treasure Run canvas"></canvas>
       </div>
     </section>
 
@@ -268,18 +263,20 @@
       <div class="box">
         <h2>Controls</h2>
         <ul>
-          <li><code>WASD</code> or <code>Arrow keys</code> — move</li>
-          <li><code>Space</code> — start / pause</li>
-          <li><code>R</code> — restart</li>
+          <li>-> <code>WASD</code> or <code>Arrow keys</code> — move</li>
+          <li>-> <code>Space</code> — start / pause</li>
+          <li>-> <code>R</code> — restart</li>
         </ul>
       </div>
 
       <div class="box">
         <h2>Rules</h2>
         <ul>
-          <li>Coins give +10 score.</li>
-          <li>Spikes deal 1 damage.</li>
-          <li>Difficulty increases over time.</li>
+          <li>-> Coins give +10 score.</li>
+          <li>-> Spikes deal 1 damage.</li>
+          <li>-> Difficulty increases over time.</li>
+          <li>-> Relic slows everything (except you) for 5 seconds.</li>
+          <li>-> Heart gives +1 HP.</li>
         </ul>
       </div>
 
@@ -347,8 +344,8 @@
 
     addEventListener('keyup', (e) => keys.set(e.code, false));
 
-    const W = canvas.width;
-    const H = canvas.height;
+    let W = canvas.width;
+    let H = canvas.height;
 
     const state = {
       running: false,
@@ -357,11 +354,18 @@
       score: 0,
       best: Number(localStorage.getItem('treasure_run_best') || 0),
       hp: 3,
+      hpMax: 6,          // NEW: максимум жизней
       time: 0,
       spawnT: 0,
       spikeT: 0,
       speed: 240,
-      iFrames: 0
+      iFrames: 0,
+
+      slowT: 0,
+      slowFactor: 0.30,
+      relicT: 0,
+
+      heartT: 0          // NEW: таймер для сердца
     };
 
     const fx = {
@@ -386,6 +390,8 @@
 
     const coins = [];
     const spikes = [];
+    const relics = [];
+    const hearts = []; // NEW
 
     function setStatus(text, color){
       ui.statusText.textContent = text;
@@ -403,6 +409,11 @@
       state.iFrames = 0;
       state.gameOver = false;
 
+      state.slowT = 0;
+      state.relicT = 2.5;
+
+      state.heartT = 6.0; // NEW: чтобы не появлялось сразу
+
       fx.shakeT = 0;
       fx.shakeA = 0;
       fx.flashT = 0;
@@ -415,6 +426,8 @@
 
       coins.length = 0;
       spikes.length = 0;
+      relics.length = 0;
+      hearts.length = 0;
 
       ui.score.textContent = state.score;
       ui.hp.textContent = state.hp;
@@ -496,6 +509,25 @@
         w: size,
         h: size,
         phase: rand(0, Math.PI*2),
+      });
+    }
+
+    function spawnRelic(){
+      relics.push({
+        x: W + 40,
+        y: rand(90, H-90),
+        r: 18,
+        spin: rand(0, Math.PI*2),
+      });
+    }
+
+    // NEW: heart spawn
+    function spawnHeart(){
+      hearts.push({
+        x: W + 40,
+        y: rand(90, H-90),
+        r: 16,
+        spin: rand(0, Math.PI*2),
       });
     }
 
@@ -596,6 +628,103 @@
       ctx.restore();
     }
 
+    function drawRelic(r){
+      ctx.save();
+      r.spin += 0.10;
+
+      const pulse = 0.85 + 0.15*Math.sin(r.spin * 2.2);
+      const rad = r.r * pulse;
+
+      const glow = ctx.createRadialGradient(r.x, r.y, 2, r.x, r.y, rad*3.2);
+      glow.addColorStop(0, 'rgba(120,230,255,0.35)');
+      glow.addColorStop(1, 'rgba(120,230,255,0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, rad*3.2, 0, Math.PI*2);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(0,0,0,.35)';
+      ctx.beginPath();
+      ctx.ellipse(r.x, r.y + 18, rad*1.1, rad*0.5, 0, 0, Math.PI*2);
+      ctx.fill();
+
+      const core = ctx.createRadialGradient(r.x-4, r.y-6, 2, r.x, r.y, rad+8);
+      core.addColorStop(0, 'rgba(255,255,255,.85)');
+      core.addColorStop(0.35, 'rgba(120,230,255,.95)');
+      core.addColorStop(1, 'rgba(40,110,220,.90)');
+      ctx.fillStyle = core;
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, rad, 0, Math.PI*2);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(255,255,255,.45)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, rad-3, 0, Math.PI*2);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(180,250,255,.65)';
+      ctx.lineWidth = 2;
+      for (let i=0;i<4;i++){
+        const a = r.spin + i*Math.PI/2;
+        const x1 = r.x + Math.cos(a) * (rad + 6);
+        const y1 = r.y + Math.sin(a) * (rad + 6);
+        const x2 = r.x + Math.cos(a) * (rad + 14);
+        const y2 = r.y + Math.sin(a) * (rad + 14);
+        ctx.beginPath();
+        ctx.moveTo(x1,y1);
+        ctx.lineTo(x2,y2);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+
+    // NEW: draw heart
+    function drawHeart(h){
+      ctx.save();
+      h.spin += 0.12;
+
+      const pulse = 0.90 + 0.10*Math.sin(h.spin * 2.4);
+      const r = h.r * pulse;
+
+      // glow
+      const glow = ctx.createRadialGradient(h.x, h.y, 2, h.x, h.y, r*3.0);
+      glow.addColorStop(0, 'rgba(255,90,120,0.35)');
+      glow.addColorStop(1, 'rgba(255,90,120,0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(h.x, h.y, r*3.0, 0, Math.PI*2);
+      ctx.fill();
+
+      // shadow
+      ctx.fillStyle = 'rgba(0,0,0,.35)';
+      ctx.beginPath();
+      ctx.ellipse(h.x, h.y + 18, r*1.0, r*0.45, 0, 0, Math.PI*2);
+      ctx.fill();
+
+      // heart shape (simple path)
+      const x = h.x, y = h.y;
+      ctx.beginPath();
+      ctx.moveTo(x, y + r*0.55);
+      ctx.bezierCurveTo(x - r*1.1, y - r*0.20, x - r*0.55, y - r*1.15, x, y - r*0.55);
+      ctx.bezierCurveTo(x + r*0.55, y - r*1.15, x + r*1.1, y - r*0.20, x, y + r*0.55);
+      ctx.closePath();
+
+      const fill = ctx.createLinearGradient(x, y - r, x, y + r);
+      fill.addColorStop(0, 'rgba(255,220,230,0.90)');
+      fill.addColorStop(0.35, 'rgba(255,90,120,0.95)');
+      fill.addColorStop(1, 'rgba(190,30,70,0.95)');
+      ctx.fillStyle = fill;
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(255,255,255,.35)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
     function drawSpike(s, t){
       ctx.save();
       const bob = Math.sin(t*4 + s.phase) * 6;
@@ -627,6 +756,8 @@
       state.speed = 240 + Math.min(260, state.time * 14);
 
       if (state.iFrames > 0) state.iFrames = Math.max(0, state.iFrames - dt);
+
+      if (state.slowT > 0) state.slowT = Math.max(0, state.slowT - dt);
 
       fx.shakeT = Math.max(0, fx.shakeT - dt);
       fx.flashT = Math.max(0, fx.flashT - dt);
@@ -673,11 +804,31 @@
         state.spikeT = clamp(1.25 - state.time*0.01, 0.55, 1.25);
       }
 
-      for (const c of coins) c.x -= state.speed * dt;
-      for (const s of spikes) s.x -= (state.speed * 1.05) * dt;
+      state.relicT -= dt;
+      if (state.relicT <= 0){
+        spawnRelic();
+        state.relicT = rand(10, 18);
+      }
+
+      // NEW: heart spawns even rarer
+      state.heartT -= dt;
+      if (state.heartT <= 0){
+        spawnHeart();
+        state.heartT = rand(14, 24); // сердце реже, чем реликт
+      }
+
+      const objMul = (state.slowT > 0) ? state.slowFactor : 1;
+      const objSpeed = state.speed * objMul;
+
+      for (const c of coins) c.x -= objSpeed * dt;
+      for (const s of spikes) s.x -= (objSpeed * 1.05) * dt;
+      for (const r of relics) r.x -= (objSpeed * 0.92) * dt;
+      for (const h of hearts) h.x -= (objSpeed * 0.95) * dt;
 
       while (coins.length && coins[0].x < -60) coins.shift();
       while (spikes.length && spikes[0].x < -120) spikes.shift();
+      while (relics.length && relics[0].x < -120) relics.shift();
+      while (hearts.length && hearts[0].x < -120) hearts.shift();
 
       for (let i = coins.length - 1; i >= 0; i--){
         const c = coins[i];
@@ -685,6 +836,32 @@
           coins.splice(i, 1);
           state.score += 10;
           ui.score.textContent = state.score;
+        }
+      }
+
+      for (let i = relics.length - 1; i >= 0; i--){
+        const r = relics[i];
+        if (circleHit(player.x, player.y, player.r, r.x, r.y, r.r)){
+          relics.splice(i, 1);
+          state.slowT = 5.0;
+
+          fx.flashT = Math.max(fx.flashT, 0.12);
+          fx.shakeT = Math.max(fx.shakeT, 0.10);
+          fx.shakeA = Math.max(fx.shakeA, 6);
+        }
+      }
+
+      // NEW: heart pickup => +1 HP
+      for (let i = hearts.length - 1; i >= 0; i--){
+        const h = hearts[i];
+        if (circleHit(player.x, player.y, player.r, h.x, h.y, h.r)){
+          hearts.splice(i, 1);
+
+          state.hp = clamp(state.hp + 1, 0, state.hpMax);
+          ui.hp.textContent = state.hp;
+
+          // небольшой визуальный отклик
+          fx.flashT = Math.max(fx.flashT, 0.10);
         }
       }
 
@@ -725,11 +902,20 @@
       ctx.restore();
 
       for (const c of coins) drawCoin(c);
+      for (const h of hearts) drawHeart(h);
+      for (const r of relics) drawRelic(r);
       for (const s of spikes) drawSpike(s, state.time);
 
       drawPlayer();
 
-      // (Removed) drawHUD();  <-- this is the in-canvas top-left plaque you asked to remove.
+      if (state.slowT > 0){
+        const k = Math.min(1, state.slowT / 0.25);
+        ctx.save();
+        ctx.globalAlpha = 0.10 * k;
+        ctx.fillStyle = '#78e6ff';
+        ctx.fillRect(0,0,W,H);
+        ctx.restore();
+      }
 
       if (!state.running || state.paused){
         ctx.save();
