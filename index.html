@@ -194,8 +194,10 @@
       place-items:center;
       background: rgba(0,0,0,.55);
       padding: 18px;
+      z-index: 50;
     }
     .overlay.show{ display:grid; }
+
     .modal{
       width: min(560px, 100%);
       border-radius: 18px;
@@ -220,6 +222,7 @@
       line-height: 1.6;
       letter-spacing: .02em;
     }
+
     .statgrid{
       display:grid;
       grid-template-columns: 1fr 1fr;
@@ -235,6 +238,22 @@
       font-size: 12px;
     }
     .stat strong{ color: var(--text); font-weight: 900; }
+
+    .modeGrid{ margin-bottom: 0; }
+    .modeCard{
+      width: 100%;
+      text-align: left;
+      cursor: pointer;
+      transition: transform .12s ease, background .12s ease, border-color .12s ease;
+    }
+    .modeCard:hover{
+      transform: translateY(-2px);
+      background: rgba(255,255,255,.08);
+      border-color: rgba(246,183,60,.35);
+    }
+    .modeCard:active{
+      transform: translateY(0px);
+    }
   </style>
 </head>
 
@@ -244,10 +263,11 @@
       <div class="topbar">
         <div class="title">
           <h1>Ryku Treasure Run</h1>
-          <p>Collect coins. Dodge spikes. Survive as long as you can.</p>
+          <p id="subtitle">Collect coins. Dodge spikes. Survive as long as you can.</p>
         </div>
         <div class="hud">
           <div class="pill"><span class="dot" id="statusDot"></span> <span id="statusText">Ready</span></div>
+          <div class="pill">Mode: <b id="modeLabel">—</b></div>
           <div class="pill">Score: <b id="score">0</b></div>
           <div class="pill">HP: <b id="hp">3</b></div>
           <div class="pill">Best: <b id="best">0</b></div>
@@ -271,7 +291,7 @@
 
       <div class="box">
         <h2>Rules</h2>
-        <ul>
+        <ul id="rulesList">
           <li>-> Coins give +10 score.</li>
           <li>-> Spikes deal 1 damage.</li>
           <li>-> Difficulty increases over time.</li>
@@ -286,9 +306,32 @@
           <button class="primary" id="startBtn">Start</button>
           <button id="pauseBtn">Pause</button>
           <button id="restartBtn">Restart</button>
+          <button id="menuTopBtn">Menu</button>
         </div>
       </div>
     </aside>
+  </div>
+
+  <div class="overlay show" id="modeOverlay" role="dialog" aria-modal="true" aria-label="Choose game mode">
+    <div class="modal">
+      <h3>Choose a mode</h3>
+      <p>
+        Ryku Treasure Run is a survival arcade game: collect coins, dodge spikes, and stay alive as long as possible.
+        Click a mode card to start.
+      </p>
+
+      <div class="statgrid modeGrid">
+        <button class="stat modeCard" id="classicCard" type="button" aria-label="Start Classic mode">
+          <strong>Classic</strong><br>
+          Standard rules: coins + bonus items (Relic, Heart).
+        </button>
+
+        <button class="stat modeCard" id="hardCard" type="button" aria-label="Start Hard+ mode">
+          <strong>Hard+</strong><br>
+          No bonus items. Much fewer coins. More obstacles.
+        </button>
+      </div>
+    </div>
   </div>
 
   <div class="overlay" id="overlay" role="dialog" aria-modal="true">
@@ -301,6 +344,7 @@
       </div>
       <div class="btnRow">
         <button class="primary" id="playAgainBtn">Play again</button>
+        <button id="menuBtn">Menu</button>
         <button id="closeBtn">Close</button>
       </div>
     </div>
@@ -319,14 +363,24 @@
       overlay: document.getElementById('overlay'),
       finalScore: document.getElementById('finalScore'),
       finalBest: document.getElementById('finalBest'),
+      modeOverlay: document.getElementById('modeOverlay'),
+      modeLabel: document.getElementById('modeLabel'),
+      rulesList: document.getElementById('rulesList'),
+      subtitle: document.getElementById('subtitle'),
     };
 
     const buttons = {
       start: document.getElementById('startBtn'),
       pause: document.getElementById('pauseBtn'),
       restart: document.getElementById('restartBtn'),
+      menuTop: document.getElementById('menuTopBtn'),
+
       playAgain: document.getElementById('playAgainBtn'),
-      close: document.getElementById('closeBtn')
+      menu: document.getElementById('menuBtn'),
+      close: document.getElementById('closeBtn'),
+
+      classic: document.getElementById('classicCard'),
+      hard: document.getElementById('hardCard'),
     };
 
     const dragonImg = new Image();
@@ -338,6 +392,8 @@
       if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(code)) e.preventDefault();
       keys.set(code, true);
 
+      if (ui.modeOverlay.classList.contains('show')) return;
+
       if (code === 'Space') togglePause();
       if (code === 'KeyR') restart();
     }, { passive:false });
@@ -347,14 +403,43 @@
     let W = canvas.width;
     let H = canvas.height;
 
+    const MODES = {
+      CLASSIC: {
+        id: 'CLASSIC',
+        label: 'Classic',
+        coins: { min: 0.35, max: 0.90, decay: 0.01 },
+        spikes: { min: 0.55, max: 1.25, decay: 0.01 },
+        enableRelic: true,
+        relicEvery: [10, 18],
+        enableHeart: true,
+        heartEvery: [14, 24],
+        doubleSpikeChance: 0
+      },
+
+      HARD: {
+        id: 'HARD+',
+        label: 'Hard+',
+        coins: { min: 1.60, max: 3.00, decay: 0.002 },
+        spikes: { min: 0.25, max: 0.75, decay: 0.012 },
+        enableRelic: false,
+        relicEvery: [9999, 9999],
+        enableHeart: false,
+        heartEvery: [9999, 9999],
+        doubleSpikeChance: 0.35
+      }
+    };
+
     const state = {
+      mode: null,
+
       running: false,
       paused: true,
       gameOver: false,
       score: 0,
       best: Number(localStorage.getItem('treasure_run_best') || 0),
       hp: 3,
-      hpMax: 6,          // NEW: максимум жизней
+      hpMax: 6,
+
       time: 0,
       spawnT: 0,
       spikeT: 0,
@@ -365,7 +450,7 @@
       slowFactor: 0.30,
       relicT: 0,
 
-      heartT: 0          // NEW: таймер для сердца
+      heartT: 0
     };
 
     const fx = {
@@ -391,7 +476,7 @@
     const coins = [];
     const spikes = [];
     const relics = [];
-    const hearts = []; // NEW
+    const hearts = [];
 
     function setStatus(text, color){
       ui.statusText.textContent = text;
@@ -399,20 +484,52 @@
       ui.statusDot.style.boxShadow = `0 0 16px ${color}55`;
     }
 
+    function clamp(v, a, b){ return Math.max(a, Math.min(b, v)); }
+    function rand(a,b){ return a + Math.random()*(b-a); }
+
+    function applyModeToUI(){
+      if (!state.mode) {
+        ui.modeLabel.textContent = '—';
+        return;
+      }
+      ui.modeLabel.textContent = state.mode.label;
+
+      if (state.mode.id === 'HARD+'){
+        ui.subtitle.textContent = 'Hard+: More obstacles. Much fewer coins. No bonuses.';
+        ui.rulesList.innerHTML = `
+          <li>-> Coins give +5 score (rarer).</li>
+          <li>-> Spikes deal 1 damage.</li>
+          <li>-> Difficulty increases over time.</li>
+          <li>-> No relics and no hearts in Hard+.</li>
+        `;
+      } else {
+        ui.subtitle.textContent = 'Collect coins. Dodge spikes. Survive as long as you can.';
+        ui.rulesList.innerHTML = `
+          <li>-> Coins give +10 score.</li>
+          <li>-> Spikes deal 1 damage.</li>
+          <li>-> Difficulty increases over time.</li>
+          <li>-> Relic slows everything (except you) for 5 seconds.</li>
+          <li>-> Heart gives +1 HP.</li>
+        `;
+      }
+    }
+
     function resetWorld(){
       state.score = 0;
       state.hp = 3;
       state.time = 0;
+
       state.spawnT = 0;
       state.spikeT = 0;
+
       state.speed = 240;
       state.iFrames = 0;
       state.gameOver = false;
 
       state.slowT = 0;
-      state.relicT = 2.5;
 
-      state.heartT = 6.0; // NEW: чтобы не появлялось сразу
+      state.relicT = state.mode?.enableRelic ? 2.5 : 9999;
+      state.heartT = state.mode?.enableHeart ? 6.0 : 9999;
 
       fx.shakeT = 0;
       fx.shakeA = 0;
@@ -435,6 +552,7 @@
     }
 
     function start(){
+      if (!state.mode) return;
       if (state.gameOver) return;
       state.running = true;
       state.paused = false;
@@ -448,6 +566,7 @@
     }
 
     function togglePause(){
+      if (!state.mode) return;
       if (!state.running && !state.gameOver){
         start();
         return;
@@ -457,11 +576,24 @@
     }
 
     function restart(){
+      if (!state.mode) return;
       ui.overlay.classList.remove('show');
       state.running = true;
       state.paused = false;
       resetWorld();
       setStatus('Running', '#46e6a1');
+    }
+
+    function goToMenu(){
+      state.running = false;
+      state.paused = true;
+      state.gameOver = false;
+
+      ui.overlay.classList.remove('show');
+      ui.modeOverlay.classList.add('show');
+
+      resetWorld();
+      setStatus('Ready', '#46e6a1');
     }
 
     function endGame(){
@@ -488,9 +620,6 @@
       fx.bounceT = 0.22;
       state.iFrames = 1.0;
     }
-
-    function clamp(v, a, b){ return Math.max(a, Math.min(b, v)); }
-    function rand(a,b){ return a + Math.random()*(b-a); }
 
     function spawnCoin(){
       coins.push({
@@ -521,7 +650,6 @@
       });
     }
 
-    // NEW: heart spawn
     function spawnHeart(){
       hearts.push({
         x: W + 40,
@@ -680,7 +808,6 @@
       ctx.restore();
     }
 
-    // NEW: draw heart
     function drawHeart(h){
       ctx.save();
       h.spin += 0.12;
@@ -688,7 +815,6 @@
       const pulse = 0.90 + 0.10*Math.sin(h.spin * 2.4);
       const r = h.r * pulse;
 
-      // glow
       const glow = ctx.createRadialGradient(h.x, h.y, 2, h.x, h.y, r*3.0);
       glow.addColorStop(0, 'rgba(255,90,120,0.35)');
       glow.addColorStop(1, 'rgba(255,90,120,0)');
@@ -697,13 +823,11 @@
       ctx.arc(h.x, h.y, r*3.0, 0, Math.PI*2);
       ctx.fill();
 
-      // shadow
       ctx.fillStyle = 'rgba(0,0,0,.35)';
       ctx.beginPath();
       ctx.ellipse(h.x, h.y + 18, r*1.0, r*0.45, 0, 0, Math.PI*2);
       ctx.fill();
 
-      // heart shape (simple path)
       const x = h.x, y = h.y;
       ctx.beginPath();
       ctx.moveTo(x, y + r*0.55);
@@ -750,13 +874,13 @@
     }
 
     function update(dt){
+      if (!state.mode) return;
       if (!state.running || state.paused || state.gameOver) return;
 
       state.time += dt;
       state.speed = 240 + Math.min(260, state.time * 14);
 
       if (state.iFrames > 0) state.iFrames = Math.max(0, state.iFrames - dt);
-
       if (state.slowT > 0) state.slowT = Math.max(0, state.slowT - dt);
 
       fx.shakeT = Math.max(0, fx.shakeT - dt);
@@ -795,26 +919,38 @@
       state.spawnT -= dt;
       if (state.spawnT <= 0){
         spawnCoin();
-        state.spawnT = clamp(0.9 - state.time*0.01, 0.35, 0.9);
+        const m = state.mode.coins;
+        state.spawnT = clamp(m.max - state.time*m.decay, m.min, m.max);
       }
 
       state.spikeT -= dt;
       if (state.spikeT <= 0){
         spawnSpike();
-        state.spikeT = clamp(1.25 - state.time*0.01, 0.55, 1.25);
+
+        if (state.mode.id === 'HARD+' && Math.random() < (state.mode.doubleSpikeChance || 0)){
+          spawnSpike();
+          const s = spikes[spikes.length - 1];
+          s.y = clamp(s.y + rand(-120, 120), 80, H - 80);
+        }
+
+        const m = state.mode.spikes;
+        state.spikeT = clamp(m.max - state.time*m.decay, m.min, m.max);
       }
 
-      state.relicT -= dt;
-      if (state.relicT <= 0){
-        spawnRelic();
-        state.relicT = rand(10, 18);
+      if (state.mode.enableRelic){
+        state.relicT -= dt;
+        if (state.relicT <= 0){
+          spawnRelic();
+          state.relicT = rand(state.mode.relicEvery[0], state.mode.relicEvery[1]);
+        }
       }
 
-      // NEW: heart spawns even rarer
-      state.heartT -= dt;
-      if (state.heartT <= 0){
-        spawnHeart();
-        state.heartT = rand(14, 24); // сердце реже, чем реликт
+      if (state.mode.enableHeart){
+        state.heartT -= dt;
+        if (state.heartT <= 0){
+          spawnHeart();
+          state.heartT = rand(state.mode.heartEvery[0], state.mode.heartEvery[1]);
+        }
       }
 
       const objMul = (state.slowT > 0) ? state.slowFactor : 1;
@@ -834,35 +970,39 @@
         const c = coins[i];
         if (circleHit(player.x, player.y, player.r, c.x, c.y, c.r)){
           coins.splice(i, 1);
-          state.score += 10;
+          state.score += (state.mode?.id === 'HARD+' ? 5 : 10);
           ui.score.textContent = state.score;
         }
       }
 
-      for (let i = relics.length - 1; i >= 0; i--){
-        const r = relics[i];
-        if (circleHit(player.x, player.y, player.r, r.x, r.y, r.r)){
-          relics.splice(i, 1);
-          state.slowT = 5.0;
+      if (state.mode.enableRelic){
+        for (let i = relics.length - 1; i >= 0; i--){
+          const r = relics[i];
+          if (circleHit(player.x, player.y, player.r, r.x, r.y, r.r)){
+            relics.splice(i, 1);
+            state.slowT = 5.0;
 
-          fx.flashT = Math.max(fx.flashT, 0.12);
-          fx.shakeT = Math.max(fx.shakeT, 0.10);
-          fx.shakeA = Math.max(fx.shakeA, 6);
+            fx.flashT = Math.max(fx.flashT, 0.12);
+            fx.shakeT = Math.max(fx.shakeT, 0.10);
+            fx.shakeA = Math.max(fx.shakeA, 6);
+          }
         }
+      } else if (relics.length) {
+        relics.length = 0;
       }
 
-      // NEW: heart pickup => +1 HP
-      for (let i = hearts.length - 1; i >= 0; i--){
-        const h = hearts[i];
-        if (circleHit(player.x, player.y, player.r, h.x, h.y, h.r)){
-          hearts.splice(i, 1);
-
-          state.hp = clamp(state.hp + 1, 0, state.hpMax);
-          ui.hp.textContent = state.hp;
-
-          // небольшой визуальный отклик
-          fx.flashT = Math.max(fx.flashT, 0.10);
+      if (state.mode.enableHeart){
+        for (let i = hearts.length - 1; i >= 0; i--){
+          const h = hearts[i];
+          if (circleHit(player.x, player.y, player.r, h.x, h.y, h.r)){
+            hearts.splice(i, 1);
+            state.hp = clamp(state.hp + 1, 0, state.hpMax);
+            ui.hp.textContent = state.hp;
+            fx.flashT = Math.max(fx.flashT, 0.10);
+          }
         }
+      } else if (hearts.length) {
+        hearts.length = 0;
       }
 
       if (state.iFrames === 0){
@@ -917,17 +1057,22 @@
         ctx.restore();
       }
 
-      if (!state.running || state.paused){
+      if (!state.mode || !state.running || state.paused){
         ctx.save();
         ctx.fillStyle = 'rgba(0,0,0,.35)';
         ctx.fillRect(0,0,W,H);
         ctx.fillStyle = 'rgba(255,255,255,.92)';
         ctx.font = '900 34px Cinzel, serif';
         ctx.textAlign = 'center';
-        ctx.fillText(state.gameOver ? 'GAME OVER' : 'PRESS SPACE', W/2, H/2 - 10);
-        ctx.fillStyle = 'rgba(255,255,255,.70)';
-        ctx.font = '700 14px Cinzel, serif';
-        ctx.fillText('Move with WASD / Arrow keys • Restart with R', W/2, H/2 + 20);
+
+        if (!state.mode){
+          ctx.fillText('CHOOSE MODE', W/2, H/2 - 10);
+        } else {
+          ctx.fillText(state.gameOver ? 'GAME OVER' : 'PRESS SPACE', W/2, H/2 - 10);
+          ctx.fillStyle = 'rgba(255,255,255,.70)';
+          ctx.font = '700 14px Cinzel, serif';
+          ctx.fillText('Move with WASD / Arrow keys • Restart with R', W/2, H/2 + 20);
+        }
         ctx.restore();
       }
 
@@ -955,12 +1100,44 @@
     }
     requestAnimationFrame(loop);
 
+    function chooseMode(mode){
+      state.mode = mode;
+      applyModeToUI();
+      ui.modeOverlay.classList.remove('show');
+
+      state.running = false;
+      state.paused = true;
+      state.gameOver = false;
+
+      resetWorld();
+      setStatus('Ready', '#46e6a1');
+    }
+
+    function goToMenu(){
+      state.running = false;
+      state.paused = true;
+      state.gameOver = false;
+
+      ui.overlay.classList.remove('show');
+      ui.modeOverlay.classList.add('show');
+
+      resetWorld();
+      setStatus('Ready', '#46e6a1');
+    }
+
     buttons.start.addEventListener('click', start);
     buttons.pause.addEventListener('click', pause);
     buttons.restart.addEventListener('click', restart);
+    buttons.menuTop.addEventListener('click', goToMenu);
+
     buttons.playAgain.addEventListener('click', restart);
+    buttons.menu.addEventListener('click', goToMenu);
     buttons.close.addEventListener('click', () => ui.overlay.classList.remove('show'));
 
+    buttons.classic.addEventListener('click', () => chooseMode(MODES.CLASSIC));
+    buttons.hard.addEventListener('click', () => chooseMode(MODES.HARD));
+
+    applyModeToUI();
     resetWorld();
   </script>
 </body>
