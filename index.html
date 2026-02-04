@@ -107,13 +107,9 @@
       gap:8px;
       align-items:center;
       color: var(--text);
+      white-space: nowrap;
     }
     .pill b{ font-weight: 900; }
-    .pill .dot{
-      width:8px;height:8px;border-radius:99px;
-      background: var(--ok);
-      box-shadow: 0 0 16px rgba(70,230,161,.35);
-    }
 
     .gameWrap{ padding: 14px; }
 
@@ -251,9 +247,7 @@
       background: rgba(255,255,255,.08);
       border-color: rgba(246,183,60,.35);
     }
-    .modeCard:active{
-      transform: translateY(0px);
-    }
+    .modeCard:active{ transform: translateY(0px); }
   </style>
 </head>
 
@@ -263,14 +257,13 @@
       <div class="topbar">
         <div class="title">
           <h1>Ryku Treasure Run</h1>
-          <p id="subtitle">Collect coins. Dodge spikes. Survive as long as you can.</p>
+          <p id="subtitle">Collect coins. Dodge enemies. Survive as long as you can.</p>
         </div>
+
         <div class="hud">
-          <div class="pill"><span class="dot" id="statusDot"></span> <span id="statusText">Ready</span></div>
-          <div class="pill">Mode: <b id="modeLabel">—</b></div>
-          <div class="pill">Score: <b id="score">0</b></div>
-          <div class="pill">HP: <b id="hp">3</b></div>
-          <div class="pill">Best: <b id="best">0</b></div>
+          <div class="pill" title="Mode">MODE: <b id="modeLabel">—</b></div>
+          <div class="pill" title="Score">SCORE: <b id="score">0</b></div>
+          <div class="pill" title="HP">HP: <b id="hp">3</b></div>
         </div>
       </div>
 
@@ -291,13 +284,7 @@
 
       <div class="box">
         <h2>Rules</h2>
-        <ul id="rulesList">
-          <li>-> Coins give +10 score.</li>
-          <li>-> Spikes deal 1 damage.</li>
-          <li>-> Difficulty increases over time.</li>
-          <li>-> Relic slows everything (except you) for 5 seconds.</li>
-          <li>-> Heart gives +1 HP.</li>
-        </ul>
+        <ul id="rulesList"></ul>
       </div>
 
       <div class="box">
@@ -315,18 +302,20 @@
   <div class="overlay show" id="modeOverlay" role="dialog" aria-modal="true" aria-label="Choose game mode">
     <div class="modal">
       <h3>Choose a mode</h3>
-      <p>
-        Ryku Treasure Run is a survival arcade game: collect coins, dodge spikes, and stay alive as long as possible.
-        Click a mode card to start.
-      </p>
+      <p>Click a mode card to start.</p>
 
       <div class="statgrid modeGrid">
-        <button class="stat modeCard" id="classicCard" type="button" aria-label="Start Classic mode">
+        <button class="stat modeCard" id="classicCard" type="button">
           <strong>Classic</strong><br>
-          Standard rules: coins + bonus items (Relic, Heart).
+          Coins + Relic + Heart + Magnet + Shield.
         </button>
 
-        <button class="stat modeCard" id="hardCard" type="button" aria-label="Start Hard+ mode">
+        <button class="stat modeCard" id="hardCard" type="button">
+          <strong>Hard</strong><br>
+          Only coins + Shield. Enemies move up/down.
+        </button>
+
+        <button class="stat modeCard" id="hardPlusCard" type="button">
           <strong>Hard+</strong><br>
           No bonus items. Much fewer coins. More obstacles.
         </button>
@@ -336,8 +325,8 @@
 
   <div class="overlay" id="overlay" role="dialog" aria-modal="true">
     <div class="modal">
-      <h3 id="overTitle">Game Over</h3>
-      <p id="overText">The dragon dropped the treasure. Try again.</p>
+      <h3>Game Over</h3>
+      <p>The dragon dropped the treasure. Try again.</p>
       <div class="statgrid">
         <div class="stat">Final score: <strong id="finalScore">0</strong></div>
         <div class="stat">Best score: <strong id="finalBest">0</strong></div>
@@ -357,14 +346,13 @@
     const ui = {
       score: document.getElementById('score'),
       hp: document.getElementById('hp'),
-      best: document.getElementById('best'),
-      statusText: document.getElementById('statusText'),
-      statusDot: document.getElementById('statusDot'),
+      modeLabel: document.getElementById('modeLabel'),
+
       overlay: document.getElementById('overlay'),
       finalScore: document.getElementById('finalScore'),
       finalBest: document.getElementById('finalBest'),
+
       modeOverlay: document.getElementById('modeOverlay'),
-      modeLabel: document.getElementById('modeLabel'),
       rulesList: document.getElementById('rulesList'),
       subtitle: document.getElementById('subtitle'),
     };
@@ -381,6 +369,7 @@
 
       classic: document.getElementById('classicCard'),
       hard: document.getElementById('hardCard'),
+      hardPlus: document.getElementById('hardPlusCard'),
     };
 
     const dragonImg = new Image();
@@ -393,15 +382,14 @@
       keys.set(code, true);
 
       if (ui.modeOverlay.classList.contains('show')) return;
-
       if (code === 'Space') togglePause();
       if (code === 'KeyR') restart();
     }, { passive:false });
 
     addEventListener('keyup', (e) => keys.set(e.code, false));
 
-    let W = canvas.width;
-    let H = canvas.height;
+    const W = canvas.width;
+    const H = canvas.height;
 
     const MODES = {
       CLASSIC: {
@@ -409,22 +397,73 @@
         label: 'Classic',
         coins: { min: 0.35, max: 0.90, decay: 0.01 },
         spikes: { min: 0.55, max: 1.25, decay: 0.01 },
+
         enableRelic: true,
         relicEvery: [10, 18],
+
         enableHeart: true,
         heartEvery: [14, 24],
+
+        enableMagnet: true,
+        magnetEvery: [12, 22],
+        magnetDuration: 4.0,
+        magnetRadius: 180,
+        magnetStrength: 780,
+
+        enableShield: true,
+        shieldEvery: [11, 20],
+
+        movingSpikes: false,
         doubleSpikeChance: 0
       },
 
       HARD: {
+        id: 'HARD',
+        label: 'Hard',
+        coins: { min: 0.75, max: 1.35, decay: 0.008 },
+        spikes: { min: 0.55, max: 1.05, decay: 0.010 },
+
+        enableRelic: false,
+        relicEvery: [9999, 9999],
+
+        enableHeart: false,
+        heartEvery: [9999, 9999],
+
+        enableMagnet: false,
+        magnetEvery: [9999, 9999],
+        magnetDuration: 0,
+        magnetRadius: 0,
+        magnetStrength: 0,
+
+        enableShield: true,
+        shieldEvery: [10, 18],
+
+        movingSpikes: true,
+        doubleSpikeChance: 0
+      },
+
+      HARD_PLUS: {
         id: 'HARD+',
         label: 'Hard+',
         coins: { min: 1.60, max: 3.00, decay: 0.002 },
         spikes: { min: 0.25, max: 0.75, decay: 0.012 },
+
         enableRelic: false,
         relicEvery: [9999, 9999],
+
         enableHeart: false,
         heartEvery: [9999, 9999],
+
+        enableMagnet: false,
+        magnetEvery: [9999, 9999],
+        magnetDuration: 0,
+        magnetRadius: 0,
+        magnetStrength: 0,
+
+        enableShield: false,
+        shieldEvery: [9999, 9999],
+
+        movingSpikes: false,
         doubleSpikeChance: 0.35
       }
     };
@@ -437,6 +476,7 @@
       gameOver: false,
       score: 0,
       best: Number(localStorage.getItem('treasure_run_best') || 0),
+
       hp: 3,
       hpMax: 6,
 
@@ -450,7 +490,13 @@
       slowFactor: 0.30,
       relicT: 0,
 
-      heartT: 0
+      heartT: 0,
+
+      magnetT: 0,
+      magnetSpawnT: 0,
+
+      shieldCharges: 0,
+      shieldSpawnT: 0
     };
 
     const fx = {
@@ -458,9 +504,9 @@
       shakeA: 0,
       flashT: 0,
       bounceT: 0,
+      shieldPulseT: 0,
+      magnetPulseT: 0,
     };
-
-    ui.best.textContent = state.best;
 
     const player = {
       x: W * 0.22,
@@ -477,12 +523,8 @@
     const spikes = [];
     const relics = [];
     const hearts = [];
-
-    function setStatus(text, color){
-      ui.statusText.textContent = text;
-      ui.statusDot.style.background = color;
-      ui.statusDot.style.boxShadow = `0 0 16px ${color}55`;
-    }
+    const magnets = [];
+    const shields = [];
 
     function clamp(v, a, b){ return Math.max(a, Math.min(b, v)); }
     function rand(a,b){ return a + Math.random()*(b-a); }
@@ -490,26 +532,37 @@
     function applyModeToUI(){
       if (!state.mode) {
         ui.modeLabel.textContent = '—';
+        ui.rulesList.innerHTML = `<li>-> Choose a mode to start.</li>`;
         return;
       }
       ui.modeLabel.textContent = state.mode.label;
 
-      if (state.mode.id === 'HARD+'){
+      if (state.mode.id === 'HARD'){
+        ui.subtitle.textContent = 'Hard: Only coins + Shield. Enemies move up/down.';
+        ui.rulesList.innerHTML = `
+          <li>-> Coins give +10 score.</li>
+          <li>-> Enemies deal 1 damage (Shield absorbs 1 hit).</li>
+          <li>-> Difficulty increases over time.</li>
+          <li>-> No relics, no hearts, no magnet in Hard.</li>
+        `;
+      } else if (state.mode.id === 'HARD+'){
         ui.subtitle.textContent = 'Hard+: More obstacles. Much fewer coins. No bonuses.';
         ui.rulesList.innerHTML = `
           <li>-> Coins give +5 score (rarer).</li>
           <li>-> Spikes deal 1 damage.</li>
           <li>-> Difficulty increases over time.</li>
-          <li>-> No relics and no hearts in Hard+.</li>
+          <li>-> No bonus items in Hard+.</li>
         `;
       } else {
-        ui.subtitle.textContent = 'Collect coins. Dodge spikes. Survive as long as you can.';
+        ui.subtitle.textContent = 'Collect coins. Dodge enemies. Survive as long as you can.';
         ui.rulesList.innerHTML = `
           <li>-> Coins give +10 score.</li>
-          <li>-> Spikes deal 1 damage.</li>
+          <li>-> Enemies deal 1 damage (Shield absorbs 1 hit).</li>
           <li>-> Difficulty increases over time.</li>
           <li>-> Relic slows everything (except you) for 5 seconds.</li>
           <li>-> Heart gives +1 HP.</li>
+          <li>-> Magnet pulls coins for 4 seconds.</li>
+          <li>-> Shield gives 1 charge and blocks 1 hit.</li>
         `;
       }
     }
@@ -527,14 +580,21 @@
       state.gameOver = false;
 
       state.slowT = 0;
-
       state.relicT = state.mode?.enableRelic ? 2.5 : 9999;
       state.heartT = state.mode?.enableHeart ? 6.0 : 9999;
+
+      state.magnetT = 0;
+      state.magnetSpawnT = state.mode?.enableMagnet ? 8.0 : 9999;
+
+      state.shieldCharges = 0;
+      state.shieldSpawnT = state.mode?.enableShield ? 7.0 : 9999;
 
       fx.shakeT = 0;
       fx.shakeA = 0;
       fx.flashT = 0;
       fx.bounceT = 0;
+      fx.shieldPulseT = 0;
+      fx.magnetPulseT = 0;
 
       player.x = W * 0.22;
       player.y = H * 0.55;
@@ -545,10 +605,11 @@
       spikes.length = 0;
       relics.length = 0;
       hearts.length = 0;
+      magnets.length = 0;
+      shields.length = 0;
 
       ui.score.textContent = state.score;
       ui.hp.textContent = state.hp;
-      setStatus('Ready', '#46e6a1');
     }
 
     function start(){
@@ -556,21 +617,16 @@
       if (state.gameOver) return;
       state.running = true;
       state.paused = false;
-      setStatus('Running', '#46e6a1');
     }
 
     function pause(){
       if (!state.running) return;
       state.paused = true;
-      setStatus('Paused', '#f6b73c');
     }
 
     function togglePause(){
       if (!state.mode) return;
-      if (!state.running && !state.gameOver){
-        start();
-        return;
-      }
+      if (!state.running && !state.gameOver){ start(); return; }
       if (state.gameOver) return;
       state.paused ? start() : pause();
     }
@@ -581,19 +637,15 @@
       state.running = true;
       state.paused = false;
       resetWorld();
-      setStatus('Running', '#46e6a1');
     }
 
     function goToMenu(){
       state.running = false;
       state.paused = true;
       state.gameOver = false;
-
       ui.overlay.classList.remove('show');
       ui.modeOverlay.classList.add('show');
-
       resetWorld();
-      setStatus('Ready', '#46e6a1');
     }
 
     function endGame(){
@@ -604,13 +656,11 @@
       if (state.score > state.best){
         state.best = state.score;
         localStorage.setItem('treasure_run_best', String(state.best));
-        ui.best.textContent = state.best;
       }
 
       ui.finalScore.textContent = state.score;
       ui.finalBest.textContent = state.best;
       ui.overlay.classList.add('show');
-      setStatus('Game Over', '#ff4d6d');
     }
 
     function onDamage(){
@@ -622,42 +672,32 @@
     }
 
     function spawnCoin(){
-      coins.push({
-        x: W + 30,
-        y: rand(70, H-70),
-        r: 14,
-        spin: rand(0, Math.PI*2),
-      });
+      coins.push({ x: W + 30, y: rand(70, H-70), r: 14, spin: rand(0, Math.PI*2) });
     }
 
     function spawnSpike(){
       const size = rand(38, 62);
-      spikes.push({
+      const y0 = rand(80, H-80);
+      const s = {
         x: W + size,
-        y: rand(80, H-80),
+        y: y0,
         w: size,
         h: size,
         phase: rand(0, Math.PI*2),
-      });
+        vy: 0,
+        yMin: 80,
+        yMax: H - 80,
+      };
+      if (state.mode?.movingSpikes){
+        s.vy = rand(90, 170) * (Math.random() < 0.5 ? -1 : 1);
+      }
+      spikes.push(s);
     }
 
-    function spawnRelic(){
-      relics.push({
-        x: W + 40,
-        y: rand(90, H-90),
-        r: 18,
-        spin: rand(0, Math.PI*2),
-      });
-    }
-
-    function spawnHeart(){
-      hearts.push({
-        x: W + 40,
-        y: rand(90, H-90),
-        r: 16,
-        spin: rand(0, Math.PI*2),
-      });
-    }
+    function spawnRelic(){ relics.push({ x: W + 40, y: rand(90, H-90), r: 18, spin: rand(0, Math.PI*2) }); }
+    function spawnHeart(){ hearts.push({ x: W + 40, y: rand(90, H-90), r: 16, spin: rand(0, Math.PI*2) }); }
+    function spawnMagnet(){ magnets.push({ x: W + 40, y: rand(90, H-90), r: 17, spin: rand(0, Math.PI*2) }); }
+    function spawnShield(){ shields.push({ x: W + 40, y: rand(90, H-90), r: 18, spin: rand(0, Math.PI*2) }); }
 
     function circleHit(ax,ay,ar, bx,by,br){
       const dx = ax-bx, dy = ay-by;
@@ -690,14 +730,12 @@
 
     function drawPlayer(){
       ctx.save();
-
       const size = 72;
 
       let squash = 1;
       if (fx.bounceT > 0){
         const p = 1 - (fx.bounceT / 0.22);
-        const hit = Math.sin(p * Math.PI);
-        squash = 1 - hit * 0.18;
+        squash = 1 - Math.sin(p * Math.PI) * 0.18;
       }
 
       ctx.translate(player.x, player.y);
@@ -723,6 +761,18 @@
         ctx.beginPath();
         ctx.arc(player.x, player.y, player.r, 0, Math.PI*2);
         ctx.fill();
+      }
+
+      if (state.shieldCharges > 0){
+        const pulse = 0.78 + 0.22*Math.sin(state.time*6.0);
+        ctx.save();
+        ctx.globalAlpha = 0.85;
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = `rgba(120,230,255,${0.55 + 0.25*pulse})`;
+        ctx.beginPath();
+        ctx.arc(player.x, player.y, player.r + 10 + pulse*3, 0, Math.PI*2);
+        ctx.stroke();
+        ctx.restore();
       }
 
       ctx.restore();
@@ -759,7 +809,6 @@
     function drawRelic(r){
       ctx.save();
       r.spin += 0.10;
-
       const pulse = 0.85 + 0.15*Math.sin(r.spin * 2.2);
       const rad = r.r * pulse;
 
@@ -790,21 +839,6 @@
       ctx.beginPath();
       ctx.arc(r.x, r.y, rad-3, 0, Math.PI*2);
       ctx.stroke();
-
-      ctx.strokeStyle = 'rgba(180,250,255,.65)';
-      ctx.lineWidth = 2;
-      for (let i=0;i<4;i++){
-        const a = r.spin + i*Math.PI/2;
-        const x1 = r.x + Math.cos(a) * (rad + 6);
-        const y1 = r.y + Math.sin(a) * (rad + 6);
-        const x2 = r.x + Math.cos(a) * (rad + 14);
-        const y2 = r.y + Math.sin(a) * (rad + 14);
-        ctx.beginPath();
-        ctx.moveTo(x1,y1);
-        ctx.lineTo(x2,y2);
-        ctx.stroke();
-      }
-
       ctx.restore();
     }
 
@@ -845,6 +879,59 @@
       ctx.strokeStyle = 'rgba(255,255,255,.35)';
       ctx.lineWidth = 2;
       ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawMagnetPickup(m){
+      ctx.save();
+      m.spin += 0.12;
+      const pulse = 0.88 + 0.12*Math.sin(m.spin * 2.5);
+      const r = m.r * pulse;
+
+      const glow = ctx.createRadialGradient(m.x, m.y, 2, m.x, m.y, r*3.0);
+      glow.addColorStop(0, 'rgba(246,183,60,0.25)');
+      glow.addColorStop(1, 'rgba(246,183,60,0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(m.x, m.y, r*3.0, 0, Math.PI*2);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(0,0,0,.35)';
+      ctx.beginPath();
+      ctx.ellipse(m.x, m.y + 18, r*1.0, r*0.45, 0, 0, Math.PI*2);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(246,183,60,.95)';
+      ctx.beginPath();
+      ctx.arc(m.x, m.y, r*0.55, 0, Math.PI*2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    function drawShieldPickup(s){
+      ctx.save();
+      s.spin += 0.10;
+      const pulse = 0.86 + 0.14*Math.sin(s.spin * 2.1);
+      const r = s.r * pulse;
+
+      const glow = ctx.createRadialGradient(s.x, s.y, 2, s.x, s.y, r*3.1);
+      glow.addColorStop(0, 'rgba(120,230,255,0.30)');
+      glow.addColorStop(1, 'rgba(120,230,255,0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, r*3.1, 0, Math.PI*2);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(0,0,0,.35)';
+      ctx.beginPath();
+      ctx.ellipse(s.x, s.y + 18, r*1.0, r*0.45, 0, 0, Math.PI*2);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(120,230,255,.95)';
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, r*0.55, 0, Math.PI*2);
+      ctx.fill();
 
       ctx.restore();
     }
@@ -852,18 +939,16 @@
     function drawSpike(s, t){
       ctx.save();
       const bob = Math.sin(t*4 + s.phase) * 6;
+      const y = state.mode?.movingSpikes ? s.y : (s.y + bob);
 
       ctx.fillStyle = 'rgba(0,0,0,.35)';
-      ctx.fillRect(s.x, s.y + s.h + 12, s.w, 10);
-
-      const x = s.x;
-      const y = s.y + bob;
+      ctx.fillRect(s.x, y + s.h + 12, s.w, 10);
 
       ctx.fillStyle = 'rgba(255,77,109,.9)';
       ctx.beginPath();
-      ctx.moveTo(x, y+s.h);
-      ctx.lineTo(x+s.w*0.5, y);
-      ctx.lineTo(x+s.w, y+s.h);
+      ctx.moveTo(s.x, y+s.h);
+      ctx.lineTo(s.x+s.w*0.5, y);
+      ctx.lineTo(s.x+s.w, y+s.h);
       ctx.closePath();
       ctx.fill();
 
@@ -882,10 +967,13 @@
 
       if (state.iFrames > 0) state.iFrames = Math.max(0, state.iFrames - dt);
       if (state.slowT > 0) state.slowT = Math.max(0, state.slowT - dt);
+      if (state.magnetT > 0) state.magnetT = Math.max(0, state.magnetT - dt);
 
       fx.shakeT = Math.max(0, fx.shakeT - dt);
       fx.flashT = Math.max(0, fx.flashT - dt);
       fx.bounceT = Math.max(0, fx.bounceT - dt);
+      fx.shieldPulseT = Math.max(0, fx.shieldPulseT - dt);
+      fx.magnetPulseT = Math.max(0, fx.magnetPulseT - dt);
 
       const up    = keys.get('KeyW') || keys.get('ArrowUp');
       const down  = keys.get('KeyS') || keys.get('ArrowDown');
@@ -943,7 +1031,7 @@
           spawnRelic();
           state.relicT = rand(state.mode.relicEvery[0], state.mode.relicEvery[1]);
         }
-      }
+      } else if (relics.length) relics.length = 0;
 
       if (state.mode.enableHeart){
         state.heartT -= dt;
@@ -951,26 +1039,74 @@
           spawnHeart();
           state.heartT = rand(state.mode.heartEvery[0], state.mode.heartEvery[1]);
         }
-      }
+      } else if (hearts.length) hearts.length = 0;
+
+      if (state.mode.enableMagnet){
+        state.magnetSpawnT -= dt;
+        if (state.magnetSpawnT <= 0){
+          spawnMagnet();
+          state.magnetSpawnT = rand(state.mode.magnetEvery[0], state.mode.magnetEvery[1]);
+        }
+      } else if (magnets.length) magnets.length = 0;
+
+      if (state.mode.enableShield){
+        state.shieldSpawnT -= dt;
+        if (state.shieldSpawnT <= 0){
+          spawnShield();
+          state.shieldSpawnT = rand(state.mode.shieldEvery[0], state.mode.shieldEvery[1]);
+        }
+      } else if (shields.length) shields.length = 0;
 
       const objMul = (state.slowT > 0) ? state.slowFactor : 1;
       const objSpeed = state.speed * objMul;
 
       for (const c of coins) c.x -= objSpeed * dt;
-      for (const s of spikes) s.x -= (objSpeed * 1.05) * dt;
       for (const r of relics) r.x -= (objSpeed * 0.92) * dt;
       for (const h of hearts) h.x -= (objSpeed * 0.95) * dt;
+      for (const m of magnets) m.x -= (objSpeed * 0.95) * dt;
+      for (const sh of shields) sh.x -= (objSpeed * 0.95) * dt;
+
+      for (const s of spikes){
+        s.x -= (objSpeed * 1.05) * dt;
+
+        if (state.mode.movingSpikes){
+          s.y += s.vy * dt;
+          const top = s.yMin;
+          const bot = s.yMax - s.h;
+
+          if (s.y < top){ s.y = top; s.vy = Math.abs(s.vy); }
+          else if (s.y > bot){ s.y = bot; s.vy = -Math.abs(s.vy); }
+        }
+      }
 
       while (coins.length && coins[0].x < -60) coins.shift();
       while (spikes.length && spikes[0].x < -120) spikes.shift();
       while (relics.length && relics[0].x < -120) relics.shift();
       while (hearts.length && hearts[0].x < -120) hearts.shift();
+      while (magnets.length && magnets[0].x < -120) magnets.shift();
+      while (shields.length && shields[0].x < -120) shields.shift();
+
+      if (state.magnetT > 0 && state.mode.enableMagnet){
+        const R = state.mode.magnetRadius;
+        const pull = state.mode.magnetStrength;
+        for (const c of coins){
+          const dx = player.x - c.x;
+          const dy = player.y - c.y;
+          const d = Math.hypot(dx, dy);
+          if (d > 0.001 && d <= R){
+            const k = 1 - (d / R);
+            const step = (pull * (0.35 + 0.65*k)) * dt;
+            c.x += (dx / d) * step;
+            c.y += (dy / d) * step;
+          }
+        }
+      }
 
       for (let i = coins.length - 1; i >= 0; i--){
         const c = coins[i];
         if (circleHit(player.x, player.y, player.r, c.x, c.y, c.r)){
           coins.splice(i, 1);
-          state.score += (state.mode?.id === 'HARD+' ? 5 : 10);
+          state.score += (state.mode.id === 'HARD+' ? 5 : 10);
           ui.score.textContent = state.score;
         }
       }
@@ -981,14 +1117,11 @@
           if (circleHit(player.x, player.y, player.r, r.x, r.y, r.r)){
             relics.splice(i, 1);
             state.slowT = 5.0;
-
             fx.flashT = Math.max(fx.flashT, 0.12);
             fx.shakeT = Math.max(fx.shakeT, 0.10);
             fx.shakeA = Math.max(fx.shakeA, 6);
           }
         }
-      } else if (relics.length) {
-        relics.length = 0;
       }
 
       if (state.mode.enableHeart){
@@ -1001,21 +1134,53 @@
             fx.flashT = Math.max(fx.flashT, 0.10);
           }
         }
-      } else if (hearts.length) {
-        hearts.length = 0;
+      }
+
+      if (state.mode.enableMagnet){
+        for (let i = magnets.length - 1; i >= 0; i--){
+          const m = magnets[i];
+          if (circleHit(player.x, player.y, player.r, m.x, m.y, m.r)){
+            magnets.splice(i, 1);
+            state.magnetT = state.mode.magnetDuration;
+            fx.magnetPulseT = 0.25;
+            fx.flashT = Math.max(fx.flashT, 0.08);
+          }
+        }
+      } else {
+        state.magnetT = 0;
+      }
+
+      if (state.mode.enableShield){
+        for (let i = shields.length - 1; i >= 0; i--){
+          const sh = shields[i];
+          if (circleHit(player.x, player.y, player.r, sh.x, sh.y, sh.r)){
+            shields.splice(i, 1);
+            state.shieldCharges = 1;
+            fx.shieldPulseT = 0.35;
+            fx.flashT = Math.max(fx.flashT, 0.08);
+          }
+        }
+      } else {
+        state.shieldCharges = 0;
       }
 
       if (state.iFrames === 0){
         for (const s of spikes){
           const bob = Math.sin(state.time*4 + s.phase) * 6;
-          if (circleRectHit(player.x, player.y, player.r, s.x, s.y + bob, s.w, s.h)){
-            state.hp -= 1;
-            ui.hp.textContent = state.hp;
+          const y = state.mode.movingSpikes ? s.y : (s.y + bob);
 
-            onDamage();
-
-            if (state.hp <= 0){
-              endGame();
+          if (circleRectHit(player.x, player.y, player.r, s.x, y, s.w, s.h)){
+            if (state.shieldCharges > 0){
+              state.shieldCharges = 0;
+              fx.shieldPulseT = 0.45;
+              fx.shakeT = Math.max(fx.shakeT, 0.14);
+              fx.shakeA = Math.max(fx.shakeA, 8);
+              state.iFrames = 0.55;
+            } else {
+              state.hp -= 1;
+              ui.hp.textContent = state.hp;
+              onDamage();
+              if (state.hp <= 0) endGame();
             }
             break;
           }
@@ -1044,6 +1209,8 @@
       for (const c of coins) drawCoin(c);
       for (const h of hearts) drawHeart(h);
       for (const r of relics) drawRelic(r);
+      for (const m of magnets) drawMagnetPickup(m);
+      for (const sh of shields) drawShieldPickup(sh);
       for (const s of spikes) drawSpike(s, state.time);
 
       drawPlayer();
@@ -1052,6 +1219,15 @@
         const k = Math.min(1, state.slowT / 0.25);
         ctx.save();
         ctx.globalAlpha = 0.10 * k;
+        ctx.fillStyle = '#78e6ff';
+        ctx.fillRect(0,0,W,H);
+        ctx.restore();
+      }
+
+      if (fx.shieldPulseT > 0){
+        const k = Math.min(1, fx.shieldPulseT / 0.45);
+        ctx.save();
+        ctx.globalAlpha = 0.12 * k;
         ctx.fillStyle = '#78e6ff';
         ctx.fillRect(0,0,W,H);
         ctx.restore();
@@ -1092,10 +1268,8 @@
     function loop(now){
       const dt = Math.min(0.033, (now - last) / 1000);
       last = now;
-
       update(dt);
       render();
-
       requestAnimationFrame(loop);
     }
     requestAnimationFrame(loop);
@@ -1110,19 +1284,6 @@
       state.gameOver = false;
 
       resetWorld();
-      setStatus('Ready', '#46e6a1');
-    }
-
-    function goToMenu(){
-      state.running = false;
-      state.paused = true;
-      state.gameOver = false;
-
-      ui.overlay.classList.remove('show');
-      ui.modeOverlay.classList.add('show');
-
-      resetWorld();
-      setStatus('Ready', '#46e6a1');
     }
 
     buttons.start.addEventListener('click', start);
@@ -1136,6 +1297,7 @@
 
     buttons.classic.addEventListener('click', () => chooseMode(MODES.CLASSIC));
     buttons.hard.addEventListener('click', () => chooseMode(MODES.HARD));
+    buttons.hardPlus.addEventListener('click', () => chooseMode(MODES.HARD_PLUS));
 
     applyModeToUI();
     resetWorld();
